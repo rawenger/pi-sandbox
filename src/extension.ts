@@ -16,6 +16,7 @@ import {
   extractDomainsFromCommand,
   matchesPattern,
   shouldPromptForWrite,
+  splitSearchPaths,
 } from "./policy.ts";
 import {
   createSandboxedBashOps,
@@ -92,6 +93,25 @@ export default function (pi: ExtensionAPI) {
       if (choice !== "session") addWritePathToConfig(target, value);
     }
     await refreshSandbox(cwd);
+  }
+
+  // Enforces allowRead for every requested path, mirroring the read tool: prompt on a
+  // denied path, block on abort, otherwise widen allowRead and continue. Fails closed in
+  // non-UI contexts (showPermissionPrompt returns "abort" without a UI).
+  async function enforceReadAccess(
+    rawPaths: string[],
+    ctx: Parameters<typeof promptReadBlock>[0] & { cwd: string },
+  ): Promise<{ block: true; reason: string } | undefined> {
+    for (const raw of rawPaths) {
+      const path = canonicalizePath(raw);
+      if (matchesPattern(path, effectiveReadPaths(ctx.cwd))) continue;
+      const choice = await promptReadBlock(ctx, path);
+      if (choice === "abort") {
+        return { block: true, reason: `Sandbox: read access denied for "${path}"` };
+      }
+      await applyChoice(choice, "read", path, ctx.cwd);
+    }
+    return undefined;
   }
 
   function updateStatus(
@@ -250,15 +270,26 @@ export default function (pi: ExtensionAPI) {
     }
 
     if (isToolCallEventType("read", event)) {
-      const path = canonicalizePath(event.input.path);
-      if (!matchesPattern(path, effectiveReadPaths(ctx.cwd))) {
-        const choice = await promptReadBlock(ctx, path);
-        if (choice === "abort") {
-          return { block: true, reason: `Sandbox: read access denied for "${path}"` };
-        }
-        await applyChoice(choice, "read", path, ctx.cwd);
-        return;
-      }
+      const denial = await enforceReadAccess([event.input.path], ctx);
+      if (denial) return denial;
+    }
+
+    if (isToolCallEventType("grep", event) || isToolCallEventType("glob", event)) {
+      const denial = await enforceReadAccess(splitSearchPaths(event.input.path), ctx);
+      if (denial) return denial;
+    }
+
+    // eval runs arbitrary code (open/subprocess/etc.) in a persistent kernel this
+    // extension cannot instrument, and that kernel is not wrapped by the OS bash
+    // sandbox. Any per-path analysis is trivially bypassed, so the only sound closure
+    // is to block eval outright while the sandbox is active.
+    if (isToolCallEventType<"eval", Record<string, unknown>>("eval", event)) {
+      return {
+        block: true,
+        reason:
+          "Sandbox: the eval tool is blocked while the sandbox is active because its " +
+          "runtime bypasses filesystem read restrictions. Use /sandbox-disable to allow it.",
+      };
     }
 
     if (isToolCallEventType("write", event) || isToolCallEventType("edit", event)) {

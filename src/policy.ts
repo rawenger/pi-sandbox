@@ -18,6 +18,19 @@ export function extractDomainsFromCommand(command: string): string[] {
   return [...domains];
 }
 
+// grep/glob accept a single path, a ";"-delimited list, globs, or "<file>:<lines>"
+// selectors, and default to the workspace root when omitted. Callers canonicalize each
+// returned segment; canonicalizePath keeps the base directory for globs/selectors, so a
+// denied directory stays denied while an allowed prefix still matches — no wildcard or
+// selector stripping is required here.
+export function splitSearchPaths(raw: string | undefined): string[] {
+  if (raw === undefined || raw.trim() === "") return ["."];
+  return raw
+    .split(";")
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+}
+
 export function domainMatchesPattern(domain: string, pattern: string): boolean {
   if (pattern === "*") return true;
   if (pattern.startsWith("*.")) {

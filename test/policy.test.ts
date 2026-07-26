@@ -12,6 +12,7 @@ import {
   extractDomainsFromCommand,
   matchesPattern,
   shouldPromptForWrite,
+  splitSearchPaths,
 } from "../src/policy.ts";
 
 test("extracts and deduplicates literal HTTP domains", () => {
@@ -50,4 +51,16 @@ test("canonicalizes symlinks and nonexistent descendants", () => {
     canonicalizePath(join(link, "new", "file")),
     join(canonicalizePath(real), "new", "file"),
   );
+});
+
+test("splitSearchPaths defaults empty/omitted scope to the workspace root", () => {
+  assert.deepEqual(splitSearchPaths(undefined), ["."]);
+  assert.deepEqual(splitSearchPaths(""), ["."]);
+  assert.deepEqual(splitSearchPaths("   "), ["."]);
+});
+
+test("splitSearchPaths splits and trims delimited scopes, dropping blanks", () => {
+  assert.deepEqual(splitSearchPaths("src/**/*.ts; test/**/*.ts"), ["src/**/*.ts", "test/**/*.ts"]);
+  assert.deepEqual(splitSearchPaths("a;;  ; b"), ["a", "b"]);
+  assert.deepEqual(splitSearchPaths("~/Documents"), ["~/Documents"]);
 });
